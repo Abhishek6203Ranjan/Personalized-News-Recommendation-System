@@ -18,50 +18,49 @@ function App() {
        return savedUser ? JSON.parse(savedUser) : null;
   });
   const [showForgotPassword, setShowForgotPassword] = useState(false);
-  const [news, setNews] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+    const [newsByCategory, setNewsByCategory] = useState({});
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
 
   
+const getKey = (cat) => (cat === "Home" ? "latest" : cat.toLowerCase());
+
 useEffect(() => {
-    const fetchNews = async () => {
-        try {
-            setLoading(true);
-            setError("");
+  if (selectedCategory === "Search") return;
+  const key = getKey(selectedCategory);
+  if (newsByCategory[key]) return;
 
-            const response = await fetch(
-                "http://localhost:5000/api/news"
-            );
+  const fetchNews = async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-            if (!response.ok) {
-                throw new Error("News fetch nahi ho payi");
-            }
+      const response = await fetch(`http://localhost:5000/api/news?category=${key}`);
+      if (!response.ok) throw new Error("News fetch nahi ho payi");
+      const data = await response.json();
 
-            const data = await response.json();
+      const formatted = data.map((article) => ({
+        title: article.title || "No title available",
+        description: article.description || "No description available",
+        image: article.urlToImage || "",
+        category: selectedCategory,
+        source: article.source?.name || "Unknown source",
+        date: article.publishedAt
+          ? new Date(article.publishedAt).toLocaleDateString()
+          : "Recently",
+        url: article.url,
+      }));
 
-            const formattedNews = data.map((article) => ({
-                title: article.title || "No title available",
-                description:
-                    article.description || "No description available",
-                image: article.urlToImage || "",
-                category: "Latest",
-                source: article.source?.name || "Unknown source",
-                date: article.publishedAt
-                    ? new Date(article.publishedAt).toLocaleDateString()
-                    : "Recently",
-                url: article.url
-            }));
+      setNewsByCategory((prev) => ({ ...prev, [key]: formatted }));
+    } catch (err) {
+      setError(err.message || "Something went wrong");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-            setNews(formattedNews);
-        } catch (err) {
-            setError(err.message || "Something went wrong");
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    fetchNews();
-}, []);
+  fetchNews();
+}, [selectedCategory]);
 
 
 
@@ -554,8 +553,8 @@ const allNews = [
         <p>Loading news...</p>
     ) : error ? (
         <p>{error}</p>
-    ) : news.length > 0 ? (
-        news.map((article, index) => (
+    ) : (newsByCategory.latest || []).length > 0 ? (
+            newsByCategory.latest.map((article, index) => (
             <NewsCard
                 key={article.url || index}
                 news={article}
@@ -655,13 +654,19 @@ const allNews = [
 
             <div className="news-grid">
 
-                {categoryData[selectedCategory]?.map((news, index) => (
-                    <NewsCard
-                        key={index}
-                        news={news}
-                        onClick={setSelectedNews}
-                    />
-                ))}
+                {loading ? (
+    <p>Loading news...</p>
+) : error ? (
+    <p>{error}</p>
+) : (
+    (newsByCategory[getKey(selectedCategory)] || []).map((news, index) => (
+        <NewsCard
+            key={news.url || index}
+            news={news}
+            onClick={setSelectedNews}
+        />
+    ))
+)}
 
             </div>
 
