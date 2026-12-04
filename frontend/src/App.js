@@ -1,725 +1,766 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
 import NewsCard from "./components/NewsCard";
 import LoginModal from "./components/LoginModal";
 import SignUpModal from "./components/SignUpModal";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
+import InterestSelection from "./InteresetSelection";
 
-function App() {
+const API_BASE = "http://localhost:5000";
+const DEFAULT_HOME_SECTIONS = ["India", "Technology", "AI", "Sports"];
+const NAV_CATEGORIES = [
+    "Home",
+    "India",
+    "World",
+    "Politics",
+    "Technology",
+    "AI",
+    "Sports",
+    "Business",
+    "Entertainment",
+    "Science"
+];
 
-  const [selectedCategory, setSelectedCategory] = useState("Home");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedNews, setSelectedNews] = useState(null);
-  const [showLogin, setShowLogin] = useState(false);
-  const [showSignup, setShowSignup] = useState(false);
-  const [loggedInUser, setLoggedInUser] = useState(() => {
-       const savedUser = localStorage.getItem("loggedInUser");
+const getCategoryKey = (cat) => (cat === "Home" ? "latest" : cat.toLowerCase());
 
-       return savedUser ? JSON.parse(savedUser) : null;
-  });
-  const [showForgotPassword, setShowForgotPassword] = useState(false);
-    const [newsByCategory, setNewsByCategory] = useState({});
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
-
-  
-const getKey = (cat) => (cat === "Home" ? "latest" : cat.toLowerCase());
-
-useEffect(() => {
-  if (selectedCategory === "Search") return;
-  const key = getKey(selectedCategory);
-  if (newsByCategory[key]) return;
-
-  const fetchNews = async () => {
-    try {
-      setLoading(true);
-      setError("");
-
-      const response = await fetch(`http://localhost:5000/api/news?category=${key}`);
-      if (!response.ok) throw new Error("News fetch nahi ho payi");
-      const data = await response.json();
-
-      const formatted = data.map((article) => ({
+function formatArticles(articles, fallbackCategory) {
+    if (!Array.isArray(articles)) return [];
+    return articles.map((article) => ({
         title: article.title || "No title available",
         description: article.description || "No description available",
         image: article.urlToImage || "",
-        category: selectedCategory,
+        category: article.category || fallbackCategory,
         source: article.source?.name || "Unknown source",
         date: article.publishedAt
-          ? new Date(article.publishedAt).toLocaleDateString()
-          : "Recently",
+            ? new Date(article.publishedAt).toLocaleDateString()
+            : "Recently",
         url: article.url,
-      }));
+        recommendationType: article.recommendationType || null,
+        recommendationReason: article.recommendationReason || null
+    }));
+}
 
-      setNewsByCategory((prev) => ({ ...prev, [key]: formatted }));
-    } catch (err) {
-      setError(err.message || "Something went wrong");
-    } finally {
-      setLoading(false);
+function getInitialInterests(user) {
+    if (user && Array.isArray(user.interests) && user.interests.length > 0) {
+        return user.interests;
     }
-  };
-
-  fetchNews();
-}, [selectedCategory]);
-
-
-
-  
-
-    const latestNews = [
-    {
-        title: "India prepares for major technological developments",
-        description: "New developments are creating opportunities across different sectors.",
-        image: "https://images.unsplash.com/photo-1504711434969-e33886168f5c",
-        category: "Latest",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Global markets respond to latest economic updates",
-        description: "Markets around the world react to new economic developments.",
-        image: "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3",
-        category: "Business",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "New innovations are changing the technology industry",
-        description: "Technology companies continue to introduce new products and services.",
-        image: "https://images.unsplash.com/photo-1518770660439-4636190af475",
-        category: "Technology",
-        source: "Newsly",
-        date: "Today"
+    try {
+        const saved = localStorage.getItem("guestInterests");
+        const parsed = saved ? JSON.parse(saved) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
     }
-];
-    
+}
 
-    const indiaNews = [
-    {
-        title: "India announces new digital initiatives",
-        description: "New digital initiatives aim to improve services and connectivity.",
-        image: "https://images.unsplash.com/photo-1524492412937-b28074a5d7da",
-        category: "India",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Indian startups continue to expand",
-        description: "Startups across India are working on new products and technologies.",
-        image: "https://images.unsplash.com/photo-1556761175-b413da4baf72",
-        category: "India",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "New infrastructure projects announced in India",
-        description: "Several infrastructure projects are being planned across different regions.",
-        image: "https://images.unsplash.com/photo-1548013146-72479768bada",
-        category: "India",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+function App() {
+    const [loggedInUser, setLoggedInUser] = useState(() => {
+        try {
+            const savedUser = localStorage.getItem("loggedInUser");
+            return savedUser ? JSON.parse(savedUser) : null;
+        } catch {
+            return null;
+        }
+    });
 
-    const technologyNews = [
-    {
-        title: "New technology trends to watch",
-        description: "Several emerging technologies are attracting attention worldwide.",
-        image: "https://images.unsplash.com/photo-1519389950473-47ba0277781c",
-        category: "Technology",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Smart devices are becoming more advanced",
-        description: "Manufacturers are introducing new features in smart devices.",
-        image: "https://images.unsplash.com/photo-1550745165-9bc0b252726f",
-        category: "Technology",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Technology companies invest in new innovations",
-        description: "Companies are increasing investment in research and development.",
-        image: "https://images.unsplash.com/photo-1497366754035-f200968a6e72",
-        category: "Technology",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const [userInterests, setUserInterests] = useState(() =>
+        getInitialInterests(loggedInUser)
+    );
+    const [selectedCategory, setSelectedCategory] = useState("Home");
+    const [searchQuery, setSearchQuery] = useState("");
+    const [submittedQuery, setSubmittedQuery] = useState("");
+    const [selectedNews, setSelectedNews] = useState(null);
+    const [articleDetails, setArticleDetails] = useState(null);
+    const [detailsLoading, setDetailsLoading] = useState(false);
+    const [showFullParagraph, setShowFullParagraph] = useState(false);
 
-    const aiNews = [
-    {
-        title: "Artificial Intelligence continues to evolve",
-        description: "AI systems are being used in an increasing number of applications.",
-        image: "https://images.unsplash.com/photo-1677442136019-21780ecad995",
-        category: "AI",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "New AI tools are changing productivity",
-        description: "AI-powered tools are helping users automate everyday tasks.",
-        image: "https://images.unsplash.com/photo-1620712943543-bcc4688e7485",
-        category: "AI",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "AI research reaches new milestones",
-        description: "Researchers continue to develop new approaches to artificial intelligence.",
-        image: "https://images.unsplash.com/photo-1555255707-c07966088b7b",
-        category: "AI",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const [showLogin, setShowLogin] = useState(false);
+    const [showSignup, setShowSignup] = useState(false);
+    const [showForgotPassword, setShowForgotPassword] = useState(false);
+    const [showInterests, setShowInterests] = useState(false);
 
-    const sportsNews = [
-    {
-        title: "Major sporting events attract global attention",
-        description: "Fans around the world are following the latest sporting events.",
-        image: "https://images.unsplash.com/photo-1461896836934-ffe607ba8211",
-        category: "Sports",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Teams prepare for upcoming competitions",
-        description: "Athletes and teams are preparing for important upcoming matches.",
-        image: "https://images.unsplash.com/photo-1461749280684-dccba630e2f6",
-        category: "Sports",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Young athletes make their mark",
-        description: "A new generation of athletes is emerging across different sports.",
-        image: "https://images.unsplash.com/photo-1579952363873-27f3bade9f55",
-        category: "Sports",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const [newsByCategory, setNewsByCategory] = useState({});
+    const [loadingByCategory, setLoadingByCategory] = useState({});
+    const [errorByCategory, setErrorByCategory] = useState({});
 
-    const worldNews = [
-    {
-        title: "Global leaders discuss major international issues",
-        description: "Leaders from different countries discuss important global developments.",
-        image: "https://images.unsplash.com/photo-1521295121783-8a321d551ad2",
-        category: "World",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Countries strengthen international cooperation",
-        description: "Nations continue to work together on global challenges.",
-        image: "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620",
-        category: "World",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "New developments shape global relations",
-        description: "Recent developments are influencing relations between countries.",
-        image: "https://images.unsplash.com/photo-1495020689067-958852a7765e",
-        category: "World",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const [recommendedNews, setRecommendedNews] = useState([]);
+    const [profileSummary, setProfileSummary] = useState(null);
+    const [recLoading, setRecLoading] = useState(false);
+    const [recError, setRecError] = useState("");
 
+    const [searchResults, setSearchResults] = useState([]);
+    const [searchLoading, setSearchLoading] = useState(false);
+    const [searchError, setSearchError] = useState("");
 
-const politicsNews = [
-    {
-        title: "Government discusses new policy initiatives",
-        description: "New policy proposals are being discussed on important national issues.",
-        image: "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620",
-        category: "Politics",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Parliament discusses important national matters",
-        description: "Lawmakers discuss several issues affecting the country.",
-        image: "https://images.unsplash.com/photo-1555848962-6e79363ec58f",
-        category: "Politics",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Political developments gain public attention",
-        description: "Recent political developments are being closely followed by citizens.",
-        image: "https://images.unsplash.com/photo-1521295121783-8a321d551ad2",
-        category: "Politics",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const inFlightRef = useRef(new Set());
+    const dwellSentRef = useRef(new Set());
 
+    const homeSections =
+        userInterests.length > 0 ? userInterests : DEFAULT_HOME_SECTIONS;
 
-const businessNews = [
-    {
-        title: "Indian businesses explore new growth opportunities",
-        description: "Businesses are exploring new markets and investment opportunities.",
-        image: "https://images.unsplash.com/photo-1444653614773-995cb1ef9efa",
-        category: "Business",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Markets react to latest economic developments",
-        description: "Investors continue to monitor important economic developments.",
-        image: "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3",
-        category: "Business",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Startups attract attention from investors",
-        description: "Growing startups continue to attract investment and new opportunities.",
-        image: "https://images.unsplash.com/photo-1556761175-b413da4baf72",
-        category: "Business",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const loadRecommendations = useCallback(async (userId) => {
+        if (!userId) {
+            setRecommendedNews([]);
+            setProfileSummary(null);
+            return;
+        }
 
+        setRecLoading(true);
+        setRecError("");
+        try {
+            const response = await fetch(
+                `${API_BASE}/api/recommendations?userId=${encodeURIComponent(userId)}&limit=18`
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.message || "Unable to load recommendations");
+            }
+            setRecommendedNews(formatArticles(data.articles, "For You"));
+            setProfileSummary(data.profileSummary || null);
+        } catch (err) {
+            setRecError(err.message || "Unable to load personalized feed");
+        } finally {
+            setRecLoading(false);
+        }
+    }, []);
 
-const entertainmentNews = [
-    {
-        title: "New movies and shows attract audiences",
-        description: "New entertainment releases are gaining attention from viewers.",
-        image: "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba",
-        category: "Entertainment",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Entertainment industry prepares for new releases",
-        description: "Several new movies and shows are scheduled for release.",
-        image: "https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c",
-        category: "Entertainment",
-        source: "Newsly",
-        date: "Today"
-    },
-    {
-        title: "Music and entertainment events draw attention",
-        description: "Fans are following the latest developments in music and entertainment.",
-        image: "https://images.unsplash.com/photo-1492684223066-81342ee5ff30",
-        category: "Entertainment",
-        source: "Newsly",
-        date: "Today"
-    }
-];
+    const trackUserEvent = useCallback(
+        async (eventPayload, refreshAfter = true) => {
+            if (!loggedInUser?.id) return;
 
+            try {
+                await fetch(`${API_BASE}/api/recommendations/track`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId: loggedInUser.id,
+                        ...eventPayload
+                    })
+                });
+                if (refreshAfter) {
+                    loadRecommendations(loggedInUser.id);
+                }
+            } catch (err) {
+                console.error("Tracking error:", err);
+            }
+        },
+        [loggedInUser, loadRecommendations]
+    );
 
-const categoryData = {
-    India: indiaNews,
-    World: worldNews,
-    Politics: politicsNews,
-    Technology: technologyNews,
-    AI: aiNews,
-    Sports: sportsNews,
-    Business: businessNews,
-    Entertainment: entertainmentNews
-};
+    const loadCategoryNews = async (categoryName) => {
+        const key = getCategoryKey(categoryName);
+        if (newsByCategory[key] || inFlightRef.current.has(key)) return;
 
-const allNews = [
-    ...latestNews,
-    ...indiaNews,
-    ...worldNews,
-    ...politicsNews,
-    ...technologyNews,
-    ...aiNews,
-    ...sportsNews,
-    ...businessNews,
-    ...entertainmentNews
-];
+        inFlightRef.current.add(key);
+        setLoadingByCategory((prev) => ({ ...prev, [key]: true }));
+        setErrorByCategory((prev) => ({ ...prev, [key]: "" }));
 
+        try {
+            const response = await fetch(
+                `${API_BASE}/api/news?category=${encodeURIComponent(key)}`
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.message || "News fetch failed");
+            }
+
+            const formatted = formatArticles(
+                data,
+                categoryName === "Home" ? "Latest" : categoryName
+            );
+            setNewsByCategory((prev) => ({ ...prev, [key]: formatted }));
+        } catch (err) {
+            setErrorByCategory((prev) => ({
+                ...prev,
+                [key]: err.message || "Something went wrong"
+            }));
+        } finally {
+            inFlightRef.current.delete(key);
+            setLoadingByCategory((prev) => ({ ...prev, [key]: false }));
+        }
+    };
+
+    useEffect(() => {
+        if (loggedInUser?.id) {
+            loadRecommendations(loggedInUser.id);
+        } else {
+            setRecommendedNews([]);
+            setProfileSummary(null);
+        }
+    }, [loggedInUser, loadRecommendations]);
+
+    useEffect(() => {
+        if (selectedCategory === "Search") return;
+
+        if (selectedCategory === "Home") {
+            loadCategoryNews("Home");
+            homeSections.forEach((section) => {
+                loadCategoryNews(section);
+            });
+            return;
+        }
+
+        loadCategoryNews(selectedCategory);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedCategory, userInterests]);
+
+    // Track meaningful reading dwell time (6+ seconds on detail view) for logged-in users
+    useEffect(() => {
+        if (!loggedInUser?.id || !selectedNews?.url) return;
+        if (dwellSentRef.current.has(selectedNews.url)) return;
+
+        const timer = setTimeout(() => {
+            dwellSentRef.current.add(selectedNews.url);
+            trackUserEvent(
+                {
+                    eventType: "dwell",
+                    category: selectedNews.category,
+                    articleTitle: selectedNews.title,
+                    articleUrl: selectedNews.url,
+                    sourceName: selectedNews.source
+                },
+                true
+            );
+        }, 6000);
+
+        return () => clearTimeout(timer);
+    }, [selectedNews, loggedInUser, trackUserEvent]);
+
+    const handleArticleClick = async (article) => {
+        setSelectedNews(article);
+        setArticleDetails(null);
+        setShowFullParagraph(false);
+
+        if (loggedInUser?.id) {
+            trackUserEvent(
+                {
+                    eventType: "click",
+                    category: article.category,
+                    articleTitle: article.title,
+                    articleUrl: article.url,
+                    sourceName: article.source
+                },
+                true
+            );
+        }
+
+        if (!article?.url) return;
+
+        setDetailsLoading(true);
+        try {
+            const params = new URLSearchParams({
+                url: article.url,
+                title: article.title || "",
+                description: article.description || "",
+                source: article.source || ""
+            });
+            const response = await fetch(`${API_BASE}/api/news/article?${params.toString()}`);
+            if (response.ok) {
+                const details = await response.json();
+                setArticleDetails(details);
+            }
+        } catch (err) {
+            console.error("Failed to load article highlights:", err);
+        } finally {
+            setDetailsLoading(false);
+        }
+    };
+
+    const handleReadMoreClick = (article) => {
+        if (loggedInUser?.id) {
+            trackUserEvent(
+                {
+                    eventType: "read_more",
+                    category: article.category,
+                    articleTitle: article.title,
+                    articleUrl: article.url,
+                    sourceName: article.source
+                },
+                true
+            );
+        }
+    };
+
+    const handleCategorySelect = (category) => {
+        setSelectedNews(null);
+        setSelectedCategory(category);
+        if (loggedInUser?.id && category !== "Home" && category !== "Search") {
+            trackUserEvent(
+                {
+                    eventType: "category_view",
+                    category
+                },
+                false
+            );
+        }
+    };
+
+    const handleSearch = async (e) => {
+        e.preventDefault();
+        const trimmed = searchQuery.trim();
+        setSelectedNews(null);
+        setSelectedCategory("Search");
+        setSubmittedQuery(trimmed);
+
+        if (!trimmed) {
+            setSearchResults([]);
+            setSearchError("Please enter a keyword to search.");
+            return;
+        }
+
+        if (loggedInUser?.id) {
+            trackUserEvent(
+                {
+                    eventType: "search",
+                    queryText: trimmed
+                },
+                true
+            );
+        }
+
+        setSearchLoading(true);
+        setSearchError("");
+
+        try {
+            const response = await fetch(
+                `${API_BASE}/api/news/search?q=${encodeURIComponent(trimmed)}`
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.message || "Search failed");
+            }
+            setSearchResults(formatArticles(data, "Search"));
+        } catch (err) {
+            setSearchResults([]);
+            setSearchError(err.message || "Unable to search news");
+        } finally {
+            setSearchLoading(false);
+        }
+    };
+
+    const handleSaveInterests = async (selected) => {
+        setUserInterests(selected);
+        setShowInterests(false);
+
+        if (loggedInUser) {
+            const updatedUser = { ...loggedInUser, interests: selected };
+            setLoggedInUser(updatedUser);
+            localStorage.setItem("loggedInUser", JSON.stringify(updatedUser));
+
+            try {
+                await fetch(`${API_BASE}/api/auth/interests`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId: loggedInUser.id,
+                        interests: selected
+                    })
+                });
+                loadRecommendations(loggedInUser.id);
+            } catch (err) {
+                console.error("Failed to persist interests:", err);
+            }
+        } else {
+            localStorage.setItem("guestInterests", JSON.stringify(selected));
+        }
+    };
+
+    const handleLoginSuccess = (user) => {
+        setLoggedInUser(user);
+        setShowLogin(false);
+        const savedInterests = Array.isArray(user.interests) ? user.interests : [];
+        if (savedInterests.length > 0) {
+            setUserInterests(savedInterests);
+        } else {
+            setShowInterests(true);
+        }
+    };
+
+    const handleLogout = () => {
+        localStorage.removeItem("loggedInUser");
+        setLoggedInUser(null);
+        setRecommendedNews([]);
+        setProfileSummary(null);
+        setUserInterests(getInitialInterests(null));
+    };
+
+    const renderCategoryGrid = (categoryName, limit = null) => {
+        const key = getCategoryKey(categoryName);
+        const isLoading = loadingByCategory[key];
+        const errorMsg = errorByCategory[key];
+        const articles = newsByCategory[key] || [];
+        const visibleArticles = limit ? articles.slice(0, limit) : articles;
+
+        if (isLoading && articles.length === 0) {
+            return <p>Loading news...</p>;
+        }
+        if (errorMsg) {
+            return <p>{errorMsg}</p>;
+        }
+        if (visibleArticles.length === 0) {
+            return <p>No news available.</p>;
+        }
+
+        return visibleArticles.map((article, index) => (
+            <NewsCard
+                key={article.url || `${key}-${index}`}
+                news={article}
+                onClick={handleArticleClick}
+            />
+        ));
+    };
 
     return (
         <div className="app">
-
-            {/* Header */}
-
-
             {loggedInUser && (
-            <h2 className="welcome-heading">
-                Hi, {loggedInUser.name} 👋
-            </h2>
-        )}
+                <h2 className="welcome-heading">Hi, {loggedInUser.name} 👋</h2>
+            )}
 
             <header className="header">
-
-                <div className="logo">
+                <div
+                    className="logo"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => handleCategorySelect("Home")}
+                >
                     Newsly
                 </div>
 
-                <div className="search-box">
-
+                <form className="search-box" onSubmit={handleSearch}>
                     <input
                         type="text"
                         placeholder="Search news..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                     />
+                    <button type="submit">Search</button>
+                </form>
 
-                    <button onClick={() => setSelectedCategory("Search")}>
-                        Search
+                <div className="header-actions">
+                    <button
+                        type="button"
+                        className="interests-btn"
+                        onClick={() => setShowInterests(true)}
+                    >
+                        Interests
                     </button>
 
+                    {loggedInUser ? (
+                        <button className="login-btn" onClick={handleLogout}>
+                            Logout
+                        </button>
+                    ) : (
+                        <button
+                            className="login-btn"
+                            onClick={() => setShowLogin(true)}
+                        >
+                            Login
+                        </button>
+                    )}
                 </div>
-
-                {loggedInUser ? (
-                    <button
-                        className="login-btn"
-                        onClick={() => {
-                            localStorage.removeItem("loggedInUser");
-                            setLoggedInUser(null);
-                        }}
-                    >
-                        Logout
-                    </button>
-                ) : (
-                    <button
-                        className="login-btn"
-                        onClick={() => setShowLogin(true)}
-                    >
-                       Login
-                    </button>
-                )}
-
             </header>
 
-
-            {/* Category Navigation */}
-
             <nav className="category-nav">
-
-    <button
-        className={selectedCategory === "Home" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Home")}
-    >
-        Home
-    </button>
-
-    <button
-        className={selectedCategory === "India" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("India")}
-    >
-        India
-    </button>
-
-    <button
-        className={selectedCategory === "World" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("World")}
-    >
-        World
-    </button>
-
-    <button
-        className={selectedCategory === "Politics" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Politics")}
-    >
-        Politics
-    </button>
-
-    <button
-        className={selectedCategory === "Technology" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Technology")}
-    >
-        Technology
-    </button>
-
-    <button
-        className={selectedCategory === "AI" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("AI")}
-    >
-        AI
-    </button>
-
-    <button
-        className={selectedCategory === "Sports" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Sports")}
-    >
-        Sports
-    </button>
-
-    <button
-        className={selectedCategory === "Business" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Business")}
-    >
-        Business
-    </button>
-
-    <button
-        className={selectedCategory === "Entertainment" ? "active-category" : ""}
-        onClick={() => setSelectedCategory("Entertainment")}
-    >
-        Entertainment
-    </button>
-
-    <button>
-        More
-    </button>
-
-</nav>
-
-
-            {/* Main Content */}
+                {NAV_CATEGORIES.map((category) => (
+                    <button
+                        key={category}
+                        className={selectedCategory === category ? "active-category" : ""}
+                        onClick={() => handleCategorySelect(category)}
+                    >
+                        {category}
+                    </button>
+                ))}
+            </nav>
 
             <main className="main-content">
+                {selectedNews ? (
+                    <section className="news-detail">
+                        <button
+                            className="back-btn"
+                            onClick={() => {
+                                setSelectedNews(null);
+                                setArticleDetails(null);
+                                setShowFullParagraph(false);
+                            }}
+                        >
+                            ← Back to News
+                        </button>
 
-    {selectedNews ? (
+                        <div className="news-detail-card">
+                            <div className="news-detail-info">
+                                <span>{selectedNews.category}</span>
+                                <span>
+                                    {selectedNews.date}
+                                    {articleDetails?.readingTime
+                                        ? ` · ${articleDetails.readingTime}`
+                                        : ""}
+                                </span>
+                            </div>
 
-        <section className="news-detail">
+                            <h1>{selectedNews.title}</h1>
 
-            <button
-                className="back-btn"
-                onClick={() => setSelectedNews(null)}
-            >
-                ← Back to News
-            </button>
+                            <div className="news-detail-source">
+                                Source: {selectedNews.source}
+                            </div>
 
-            <div className="news-detail-card">
+                            {(selectedNews.image || articleDetails?.image) && (
+                                <img
+                                    className="news-detail-image"
+                                    src={selectedNews.image || articleDetails?.image}
+                                    alt={selectedNews.title}
+                                    onError={(e) => {
+                                        e.currentTarget.style.display = "none";
+                                    }}
+                                />
+                            )}
 
-                <div className="news-detail-info">
-                    <span>{selectedNews.category}</span>
-                    <span>{selectedNews.date}</span>
-                </div>
+                            <div className="highlights-box">
+                                <div className="highlights-header">
+                                    <h3>Key Highlights</h3>
+                                    {detailsLoading && (
+                                        <span className="highlights-loading">
+                                            Loading key points...
+                                        </span>
+                                    )}
+                                </div>
 
-                <h1>{selectedNews.title}</h1>
+                                {articleDetails?.highlights?.length > 0 ? (
+                                    <ul className="highlights-list">
+                                        {articleDetails.highlights.map((point, idx) => (
+                                            <li key={idx}>{point}</li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <ul className="highlights-list">
+                                        <li>{selectedNews.description}</li>
+                                    </ul>
+                                )}
+                            </div>
 
-                <div className="news-detail-source">
-                    Source: {selectedNews.source}
-                </div>
+                            {showFullParagraph && (
+                                <div className="full-paragraph-box">
+                                    <h4>Full Story Overview</h4>
+                                    {articleDetails?.paragraphs?.length > 0 ? (
+                                        articleDetails.paragraphs.map((para, idx) => (
+                                            <p key={idx} className="news-detail-description">
+                                                {para}
+                                            </p>
+                                        ))
+                                    ) : (
+                                        <p className="news-detail-description">
+                                            {selectedNews.description}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
-                <img
-                    className="news-detail-image"
-                    src={selectedNews.image}
-                    alt={selectedNews.title}
+                            <div className="detail-actions">
+                                <button
+                                    type="button"
+                                    className="toggle-paragraph-btn"
+                                    onClick={() => setShowFullParagraph((prev) => !prev)}
+                                    disabled={detailsLoading}
+                                >
+                                    {showFullParagraph
+                                        ? "Hide Whole Paragraph ↑"
+                                        : "Read Whole Paragraph ↓"}
+                                </button>
+
+                                {selectedNews.url && (
+                                    <a
+                                        className="read-more-link"
+                                        href={selectedNews.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={() => handleReadMoreClick(selectedNews)}
+                                    >
+                                        Read Original News on {selectedNews.source} ↗
+                                    </a>
+                                )}
+                            </div>
+                        </div>
+                    </section>
+                ) : selectedCategory === "Search" ? (
+                    <section className="news-section">
+                        <h2>
+                            {submittedQuery
+                                ? `Search Results for "${submittedQuery}"`
+                                : "Search Results"}
+                        </h2>
+
+                        <div className="news-grid">
+                            {searchLoading ? (
+                                <p>Searching news...</p>
+                            ) : searchError ? (
+                                <p>{searchError}</p>
+                            ) : searchResults.length > 0 ? (
+                                searchResults.map((news, index) => (
+                                    <NewsCard
+                                        key={news.url || index}
+                                        news={news}
+                                        onClick={handleArticleClick}
+                                    />
+                                ))
+                            ) : (
+                                <p>No news found for this search.</p>
+                            )}
+                        </div>
+                    </section>
+                ) : selectedCategory === "Home" ? (
+                    <>
+                        {loggedInUser ? (
+                            <section className="news-section">
+                                <div className="rec-header">
+                                    <div>
+                                        <h2>Recommended For You</h2>
+                                        <p className="rec-subtitle">
+                                            {profileSummary?.isColdStart
+                                                ? "Click articles or search topics to personalize your feed (70% your interests · 30% explore)"
+                                                : `Personalized mix: ${profileSummary?.interestShare ?? 70}% based on your interests & activity · ${profileSummary?.exploreShare ?? 30}% explore new topics`}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="interests-btn"
+                                        onClick={() => loadRecommendations(loggedInUser.id)}
+                                        disabled={recLoading}
+                                    >
+                                        {recLoading ? "Updating..." : "Refresh Feed"}
+                                    </button>
+                                </div>
+
+                                {profileSummary && !profileSummary.isColdStart && (
+                                    <div className="profile-bar">
+                                        {profileSummary.topCategories?.length > 0 && (
+                                            <div className="profile-group">
+                                                <strong>Learned Interests:</strong>
+                                                {profileSummary.topCategories.slice(0, 4).map((cat) => (
+                                                    <span key={cat.category} className="profile-chip">
+                                                        {cat.label} ({cat.sharePercent}%)
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {profileSummary.topKeywords?.length > 0 && (
+                                            <div className="profile-group">
+                                                <strong>Top Topics:</strong>
+                                                {profileSummary.topKeywords.slice(0, 5).map((kw) => (
+                                                    <span key={kw.keyword} className="profile-chip keyword">
+                                                        #{kw.keyword}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="news-grid">
+                                    {recLoading && recommendedNews.length === 0 ? (
+                                        <p>Personalizing your news feed...</p>
+                                    ) : recError ? (
+                                        <p>{recError}</p>
+                                    ) : recommendedNews.length > 0 ? (
+                                        recommendedNews.map((article, index) => (
+                                            <NewsCard
+                                                key={article.url || `rec-${index}`}
+                                                news={article}
+                                                onClick={handleArticleClick}
+                                            />
+                                        ))
+                                    ) : (
+                                        <p>No recommendations available right now.</p>
+                                    )}
+                                </div>
+                            </section>
+                        ) : (
+                            <section className="guest-rec-banner">
+                                <div>
+                                    <h3>Want Personalized News Recommendations?</h3>
+                                    <p>
+                                        Login or create an account to get a smart news feed built from your
+                                        searches and clicks to enhance your news experience.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="login-submit guest-banner-btn"
+                                    onClick={() => setShowLogin(true)}
+                                >
+                                    Login / Sign Up
+                                </button>
+                            </section>
+                        )}
+
+                        <section className="news-section">
+                            <h2>Latest News</h2>
+                            <div className="news-grid">
+                                {renderCategoryGrid("Home", 6)}
+                            </div>
+                        </section>
+
+                        {homeSections.map((section) => (
+                            <section key={section} className="news-section">
+                                <h2>
+                                    {userInterests.length > 0
+                                        ? `${section} (For You)`
+                                        : section}
+                                </h2>
+                                <div className="news-grid">
+                                    {renderCategoryGrid(section, 3)}
+                                </div>
+                            </section>
+                        ))}
+                    </>
+                ) : (
+                    <section className="news-section">
+                        <h2>{selectedCategory}</h2>
+                        <div className="news-grid">
+                            {renderCategoryGrid(selectedCategory)}
+                        </div>
+                    </section>
+                )}
+            </main>
+
+            {showLogin && (
+                <LoginModal
+                    onClose={() => setShowLogin(false)}
+                    onSignup={() => {
+                        setShowLogin(false);
+                        setShowSignup(true);
+                    }}
+                    onLoginSuccess={handleLoginSuccess}
+                    onForgotPassword={() => {
+                        setShowLogin(false);
+                        setShowForgotPassword(true);
+                    }}
                 />
-
-                <p className="news-detail-description">
-                    {selectedNews.description}
-                </p>
-
-                
-
-            </div>
-
-        </section>
-
-    ) : selectedCategory === "Search" ? (
-
-        <section className="news-section">
-
-            <h2>Search Results</h2>
-
-            <div className="news-grid">
-
-                {allNews
-                    .filter((news) =>
-                        news.title
-                            .toLowerCase()
-                            .includes(searchQuery.toLowerCase())
-                    )
-                    .map((news, index) => (
-                        <NewsCard
-                            key={index}
-                            news={news}
-                            onClick={setSelectedNews}
-                        />
-                    ))
-                }
-
-              
-
-            </div>
-
-        </section>
-
-    ) : selectedCategory === "Home" ? (
-
-        <>
-            <section className="news-section">
-
-                <h2>Latest News</h2>
-
-                
-<div className="news-grid">
-    {loading ? (
-        <p>Loading news...</p>
-    ) : error ? (
-        <p>{error}</p>
-    ) : (newsByCategory.latest || []).length > 0 ? (
-            newsByCategory.latest.map((article, index) => (
-            <NewsCard
-                key={article.url || index}
-                news={article}
-                onClick={setSelectedNews}
-            />
-        ))
-    ) : (
-        <p>No news available.</p>
-    )}
-</div>
-
-
-            </section>
-
-
-            <section className="news-section">
-
-                <h2>India</h2>
-
-                <div className="news-grid">
-
-                    {indiaNews.map((news, index) => (
-                        <NewsCard
-                            key={index}
-                            news={news}
-                            onClick={setSelectedNews}
-                        />
-                    ))}
-
-                </div>
-
-            </section>
-
-
-            <section className="news-section">
-
-                <h2>Technology</h2>
-
-                <div className="news-grid">
-
-                    {technologyNews.map((news, index) => (
-                        <NewsCard
-                            key={index}
-                            news={news}
-                            onClick={setSelectedNews}
-                        />
-                    ))}
-
-                </div>
-
-            </section>
-
-
-            <section className="news-section">
-
-                <h2>AI</h2>
-
-                <div className="news-grid">
-
-                    {aiNews.map((news, index) => (
-                        <NewsCard
-                            key={index}
-                            news={news}
-                            onClick={setSelectedNews}
-                        />
-                    ))}
-
-                </div>
-
-            </section>
-
-
-            <section className="news-section">
-
-                <h2>Sports</h2>
-
-                <div className="news-grid">
-
-                    {sportsNews.map((news, index) => (
-                        <NewsCard
-                            key={index}
-                            news={news}
-                            onClick={setSelectedNews}
-                        />
-                    ))}
-
-                </div>
-
-            </section>
-        </>
-
-    ) : (
-
-        <section className="news-section">
-
-            <h2>{selectedCategory}</h2>
-
-            <div className="news-grid">
-
-                {loading ? (
-    <p>Loading news...</p>
-) : error ? (
-    <p>{error}</p>
-) : (
-    (newsByCategory[getKey(selectedCategory)] || []).map((news, index) => (
-        <NewsCard
-            key={news.url || index}
-            news={news}
-            onClick={setSelectedNews}
-        />
-    ))
-)}
-
-            </div>
-
-        </section>
-
-    )}
-
-</main>
-
-
-
-
-{showLogin && (
-    <LoginModal
-        onClose={() => setShowLogin(false)}
-        onSignup={() => {
-            setShowLogin(false);
-            setShowSignup(true);
-        }}
-
-        onLoginSuccess={(user) => {
-            setLoggedInUser(user);
-            setShowLogin(false)
-        }}
-
-        onForgotPassword={() => {
-        setShowLogin(false);
-        setShowForgotPassword(true);
-    }}
-    />
-)}
-
-{showSignup && (
-    <SignUpModal
-        onClose={() => setShowSignup(false)}
-        onLogin={() => {
-            setShowSignup(false);
-            setShowLogin(true);
-        }}
-    />
-)}
-
-{showForgotPassword && (
-    <ForgotPasswordModal
-        onClose={() => {
-            setShowForgotPassword(false);
-            setShowLogin(true);
-        }}
-    />
-)}
-
-
-
+            )}
+
+            {showSignup && (
+                <SignUpModal
+                    onClose={() => setShowSignup(false)}
+                    onLogin={() => {
+                        setShowSignup(false);
+                        setShowLogin(true);
+                    }}
+                />
+            )}
+
+            {showForgotPassword && (
+                <ForgotPasswordModal
+                    onClose={() => {
+                        setShowForgotPassword(false);
+                        setShowLogin(true);
+                    }}
+                />
+            )}
+
+            {showInterests && (
+                <InterestSelection
+                    initialInterests={userInterests}
+                    onContinue={handleSaveInterests}
+                    onClose={() => setShowInterests(false)}
+                />
+            )}
         </div>
     );
 }

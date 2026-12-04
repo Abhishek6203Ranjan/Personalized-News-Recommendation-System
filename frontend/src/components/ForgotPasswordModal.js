@@ -1,61 +1,128 @@
 import { useState } from "react";
 
 function ForgotPasswordModal({ onClose }) {
-
+    const [step, setStep] = useState("request"); // "request" | "verify" | "reset" | "done"
+    const [recoveryMode, setRecoveryMode] = useState("email"); // "email" | "phone"
     const [email, setEmail] = useState("");
-    const [message, setMessage] = useState("");
-    const [emailVerified, setEmailVerified] = useState(false);
+    const [phone, setPhone] = useState("");
+    const [otp, setOtp] = useState("");
+    const [resetToken, setResetToken] = useState("");
+    const [maskedTarget, setMaskedTarget] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
+    const [message, setMessage] = useState("");
+    const [isSuccess, setIsSuccess] = useState(false);
+    const [loading, setLoading] = useState(false);
 
-    // Email verify karna
-    const handleSubmit = async () => {
+    const activeIdentifier =
+        recoveryMode === "email" ? email.trim() : phone.trim();
 
-        if (!email) {
-            setMessage("Please enter your email");
-            return;
+    const handleModeChange = (mode) => {
+        setRecoveryMode(mode);
+        setMessage("");
+        setIsSuccess(false);
+    };
+
+    const handleSendOtp = async (e) => {
+        if (e) e.preventDefault();
+        setMessage("");
+        setIsSuccess(false);
+
+        if (recoveryMode === "email") {
+            if (!activeIdentifier || !activeIdentifier.includes("@")) {
+                setMessage("Please enter a valid registered email");
+                return;
+            }
+        } else {
+            if (!/^\d{10}$/.test(activeIdentifier)) {
+                setMessage("Please enter a valid 10-digit mobile number without country code");
+                return;
+            }
         }
 
+        setLoading(true);
         try {
-
             const response = await fetch(
                 "http://localhost:5000/api/auth/forgot-password",
                 {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        email
-                    })
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ identifier: activeIdentifier })
                 }
             );
 
             const data = await response.json();
 
             if (response.ok) {
-
+                setMaskedTarget(data.maskedTarget || activeIdentifier);
+                setIsSuccess(true);
                 setMessage(data.message);
-                setEmailVerified(true);
-
+                setOtp("");
+                setStep("verify");
             } else {
-
-                setMessage(data.message);
-
+                setMessage(data.message || "Unable to send OTP");
             }
-
         } catch (error) {
-
             setMessage("Unable to connect to server");
-
+        } finally {
+            setLoading(false);
         }
     };
 
-    // Password reset karna
-    const handleResetPassword = async () => {
+    const handleVerifyOtp = async (e) => {
+        e.preventDefault();
+        setMessage("");
+        setIsSuccess(false);
+
+        const cleanOtp = otp.trim();
+        if (!/^\d{6}$/.test(cleanOtp)) {
+            setMessage("Please enter the 6-digit OTP");
+            return;
+        }
+
+        setLoading(true);
+        try {
+            const response = await fetch(
+                "http://localhost:5000/api/auth/verify-otp",
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        identifier: activeIdentifier,
+                        otp: cleanOtp
+                    })
+                }
+            );
+
+            const data = await response.json();
+
+            if (response.ok && data.resetToken) {
+                setResetToken(data.resetToken);
+                setIsSuccess(true);
+                setMessage(data.message || "OTP verified! Set your new password.");
+                setStep("reset");
+            } else {
+                setMessage(data.message || "Invalid OTP");
+            }
+        } catch (error) {
+            setMessage("Unable to connect to server");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleResetPassword = async (e) => {
+        e.preventDefault();
+        setMessage("");
+        setIsSuccess(false);
 
         if (!newPassword || !confirmPassword) {
             setMessage("Please fill both password fields");
+            return;
+        }
+
+        if (newPassword.length < 6) {
+            setMessage("Password must be at least 6 characters");
             return;
         }
 
@@ -64,17 +131,16 @@ function ForgotPasswordModal({ onClose }) {
             return;
         }
 
+        setLoading(true);
         try {
-
             const response = await fetch(
                 "http://localhost:5000/api/auth/reset-password",
                 {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        email,
+                        identifier: activeIdentifier,
+                        resetToken,
                         newPassword
                     })
                 }
@@ -83,64 +149,139 @@ function ForgotPasswordModal({ onClose }) {
             const data = await response.json();
 
             if (response.ok) {
-
-                setMessage("Password reset successfully!");
-
+                setIsSuccess(true);
+                setMessage("Password reset successfully! You can now log in.");
+                setStep("done");
             } else {
-
-                setMessage(data.message);
-
+                setMessage(data.message || "Unable to reset password");
             }
-
         } catch (error) {
-
             setMessage("Unable to connect to server");
-
+        } finally {
+            setLoading(false);
         }
     };
 
     return (
         <div className="login-overlay">
-
             <div className="login-modal">
-
-                <button
-                    className="close-btn"
-                    onClick={onClose}
-                >
+                <button className="close-btn" onClick={onClose}>
                     ×
                 </button>
 
                 <h2>Forgot Password?</h2>
 
                 <p className="login-subtitle">
-                    Enter your registered email to reset your password
+                    {step === "request" &&
+                        "Choose email or 10-digit mobile number to receive an OTP"}
+                    {step === "verify" &&
+                        `Enter the 6-digit OTP sent to ${maskedTarget}`}
+                    {step === "reset" && "Create a strong new password"}
+                    {step === "done" && "Your password has been updated"}
                 </p>
 
-                {!emailVerified ? (
-
+                {step === "request" && (
                     <>
+                        <div className="auth-tabs">
+                            <button
+                                type="button"
+                                className={`auth-tab ${recoveryMode === "email" ? "active" : ""}`}
+                                onClick={() => handleModeChange("email")}
+                            >
+                                Email
+                            </button>
+                            <button
+                                type="button"
+                                className={`auth-tab ${recoveryMode === "phone" ? "active" : ""}`}
+                                onClick={() => handleModeChange("phone")}
+                            >
+                                Mobile Number
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSendOtp}>
+                            {recoveryMode === "email" ? (
+                                <input
+                                    type="email"
+                                    placeholder="Enter registered email"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                />
+                            ) : (
+                                <input
+                                    type="tel"
+                                    inputMode="numeric"
+                                    maxLength={10}
+                                    placeholder="Enter 10-digit mobile number (without +91)"
+                                    value={phone}
+                                    onChange={(e) =>
+                                        setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+                                    }
+                                />
+                            )}
+
+                            <button
+                                type="submit"
+                                className="login-submit"
+                                disabled={loading}
+                            >
+                                {loading ? "Sending OTP..." : "Send OTP"}
+                            </button>
+                        </form>
+                    </>
+                )}
+
+                {step === "verify" && (
+                    <form onSubmit={handleVerifyOtp}>
                         <input
-                            type="email"
-                            placeholder="Enter your registered email"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            placeholder="Enter 6-digit OTP"
+                            value={otp}
+                            onChange={(e) =>
+                                setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                            }
                         />
 
                         <button
+                            type="submit"
                             className="login-submit"
-                            onClick={handleSubmit}
+                            disabled={loading}
                         >
-                            Continue
+                            {loading ? "Verifying..." : "Verify OTP"}
                         </button>
-                    </>
 
-                ) : (
+                        <div className="auth-secondary-actions">
+                            <button
+                                type="button"
+                                className="forgot-password"
+                                disabled={loading}
+                                onClick={handleSendOtp}
+                            >
+                                Resend OTP
+                            </button>
+                            <button
+                                type="button"
+                                className="forgot-password"
+                                disabled={loading}
+                                onClick={() => {
+                                    setStep("request");
+                                    setMessage("");
+                                    setIsSuccess(false);
+                                }}
+                            >
+                                Change Email / Mobile
+                            </button>
+                        </div>
+                    </form>
+                )}
 
-                    <>
+                {step === "reset" && (
+                    <form onSubmit={handleResetPassword}>
                         <input
                             type="password"
-                            placeholder="Enter new password"
+                            placeholder="Enter new password (min 6 chars)"
                             value={newPassword}
                             onChange={(e) => setNewPassword(e.target.value)}
                         />
@@ -153,30 +294,25 @@ function ForgotPasswordModal({ onClose }) {
                         />
 
                         <button
+                            type="submit"
                             className="login-submit"
-                            onClick={handleResetPassword}
+                            disabled={loading}
                         >
-                            Reset Password
+                            {loading ? "Resetting..." : "Reset Password"}
                         </button>
-                    </>
-
+                    </form>
                 )}
 
                 {message && (
-                    <p className="signup-message">
+                    <p className={`signup-message ${isSuccess ? "success" : ""}`}>
                         {message}
                     </p>
                 )}
 
-                <button
-                    className="maybe-later"
-                    onClick={onClose}
-                >
+                <button className="maybe-later" onClick={onClose}>
                     Back to Login
                 </button>
-
             </div>
-
         </div>
     );
 }

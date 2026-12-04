@@ -1,45 +1,63 @@
 const express = require("express");
 const router = express.Router();
+const {
+  isValidCategory,
+  fetchCategoryNews,
+  searchNews,
+  fetchArticleDetails,
+} = require("../services/newsService");
 
-const CATEGORY_CONFIG = {
-  latest:        { endpoint: "top-headlines", params: { country: "us" } },
-  india:         { endpoint: "top-headlines", params: { country: "in" } },
-  technology:    { endpoint: "top-headlines", params: { country: "us", category: "technology" } },
-  sports:        { endpoint: "top-headlines", params: { country: "us", category: "sports" } },
-  business:      { endpoint: "top-headlines", params: { country: "us", category: "business" } },
-  entertainment: { endpoint: "top-headlines", params: { country: "us", category: "entertainment" } },
-  world:    { endpoint: "everything", params: { q: "world OR international OR global", language: "en", sortBy: "publishedAt" } },
-  ai:       { endpoint: "everything", params: { q: "artificial intelligence OR AI", language: "en", sortBy: "publishedAt" } },
-  politics: { endpoint: "everything", params: { q: "politics OR election OR government", language: "en", sortBy: "publishedAt" } },
-};
+router.get("/article", async (req, res) => {
+  try {
+    const url = (req.query.url || "").trim();
+    const title = (req.query.title || "").trim();
+    const description = (req.query.description || "").trim();
+    const source = (req.query.source || "").trim();
+
+    if (!url) {
+      return res.status(400).json({ message: "Article URL is required" });
+    }
+
+    const details = await fetchArticleDetails({ url, title, description, source });
+    return res.json(details);
+  } catch (error) {
+    console.error("Article details error:", error.message);
+    return res.status(500).json({ message: "Unable to load article highlights" });
+  }
+});
+
+router.get("/search", async (req, res) => {
+  try {
+    const query = (req.query.q || "").trim();
+    if (!query) {
+      return res.status(400).json({ message: "Search query is required" });
+    }
+
+    const articles = await searchNews(query);
+    return res.json(articles);
+  } catch (error) {
+    console.error("News search error:", error.message);
+    return res.status(500).json({ message: "Server error while searching news" });
+  }
+});
 
 router.get("/", async (req, res) => {
   try {
     const key = (req.query.category || "latest").toLowerCase();
-    const config = CATEGORY_CONFIG[key];
 
-    if (!config) {
+    if (!isValidCategory(key)) {
       return res.status(400).json({ message: "Invalid category" });
     }
 
-    const url = new URL(`https://newsapi.org/v2/${config.endpoint}`);
-    Object.entries(config.params).forEach(([k, v]) => url.searchParams.set(k, v));
-    url.searchParams.set("pageSize", "20");
-    url.searchParams.set("apiKey", process.env.NEWS_API_KEY);
-
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (!response.ok || data.status !== "ok") {
-      return res.status(response.status || 500).json({
-        message: data.message || "Unable to fetch news",
-      });
+    const articles = await fetchCategoryNews(key);
+    if (!articles || articles.length === 0) {
+      return res.status(502).json({ message: "Unable to fetch news from feeds right now" });
     }
 
-    res.json(data.articles);
+    return res.json(articles);
   } catch (error) {
-    console.error("News API error:", error.message);
-    res.status(500).json({ message: "Server error while fetching news" });
+    console.error("News service error:", error.message);
+    return res.status(500).json({ message: "Server error while fetching news" });
   }
 });
 
