@@ -2,10 +2,24 @@ const express = require("express");
 const crypto = require("crypto");
 const bcrypt = require("bcrypt");
 const db = require("../config/db");
+const { signToken, requireAuth } = require("../middleware/auth");
+const { createRateLimiter } = require("../middleware/rateLimit");
 const { sendOtpEmail, sendOtpSms } = require("../services/otpService");
 
 const router = express.Router();
 const dbPromise = db.promise();
+
+const authLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: "Too many authentication attempts. Please try again in a few minutes.",
+});
+
+const otpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: "Too many OTP requests. Please wait before trying again.",
+});
 
 const OTP_EXPIRY_MINUTES = 10;
 const RESET_TOKEN_EXPIRY_MINUTES = 10;
@@ -78,7 +92,7 @@ async function findUserByIdentifier(rawIdentifier) {
   return rows[0] || null;
 }
 
-router.post("/signup", async (req, res) => {
+router.post("/signup", authLimiter, async (req, res) => {
   const { name, email: rawEmail, phone: rawPhone, password } = req.body;
   const cleanName = typeof name === "string" ? name.trim() : "";
   const email = normalizeEmail(rawEmail);
@@ -144,7 +158,7 @@ router.post("/signup", async (req, res) => {
   }
 });
 
-router.post("/login", async (req, res) => {
+router.post("/login", authLimiter, async (req, res) => {
   const { identifier, email, phone, password } = req.body;
   const loginId = (identifier || email || phone || "").trim();
 
@@ -163,8 +177,11 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
+    const token = signToken({ sub: user.id, name: user.name });
+
     return res.status(200).json({
       message: "Login successful",
+      token,
       user: {
         id: user.id,
         name: user.name,
@@ -179,7 +196,32 @@ router.post("/login", async (req, res) => {
   }
 });
 
-router.post("/forgot-password", async (req, res) => {
+router.get("/me", requireAuth, async (req, res) => {
+  try {
+    const [rows] = await dbPromise.query(
+      "SELECT id, name, email, phone, interests FROM users WHERE id = ? LIMIT 1",
+      [req.auth.userId]
+    );
+    const user = rows[0];
+    if (!user) {
+      return res.status(401).json({ message: "Account no longer exists" });
+    }
+    return res.json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        interests: parseInterests(user.interests),
+      },
+    });
+  } catch (error) {
+    console.error("Auth /me error:", error.message);
+    return res.status(500).json({ message: "Database error" });
+  }
+});
+
+router.post("/forgot-password", otpLimiter, async (req, res) => {
   const { identifier, email, phone } = req.body;
   const targetId = (identifier || email || phone || "").trim();
 
@@ -190,7 +232,14 @@ router.post("/forgot-password", async (req, res) => {
   try {
     const user = await findUserByIdentifier(targetId);
     if (!user) {
-      return res.status(404).json({ message: "No account found with this email or phone number" });
+      const maskedGuess = targetId.includes("@")
+        ? maskEmail(normalizeEmail(targetId))
+        : maskPhone(normalizePhone(targetId));
+      return res.status(200).json({
+        message: "If an account exists for that email or mobile number, an OTP has been sent.",
+        channel: targetId.includes("@") ? "email" : "phone",
+        maskedTarget: maskedGuess,
+      });
     }
 
     const [existingReset] = await dbPromise.query(
@@ -253,17 +302,18 @@ router.post("/forgot-password", async (req, res) => {
           : `OTP generated for ${masked}. Check backend terminal console.`;
     }
 
+    const sentAt = new Date();
     await dbPromise.query(
       `INSERT INTO password_resets (user_id, otp_hash, otp_expires_at, attempts, reset_token_hash, reset_expires_at, last_sent_at)
-       VALUES (?, ?, ?, 0, NULL, NULL, NOW())
+       VALUES (?, ?, ?, 0, NULL, NULL, ?)
        ON DUPLICATE KEY UPDATE
          otp_hash = VALUES(otp_hash),
          otp_expires_at = VALUES(otp_expires_at),
          attempts = 0,
          reset_token_hash = NULL,
          reset_expires_at = NULL,
-         last_sent_at = NOW()`,
-      [user.id, otpHash, expiresAt]
+         last_sent_at = VALUES(last_sent_at)`,
+      [user.id, otpHash, expiresAt, sentAt]
     );
 
     return res.status(200).json({
@@ -278,7 +328,7 @@ router.post("/forgot-password", async (req, res) => {
   }
 });
 
-router.post("/verify-otp", async (req, res) => {
+router.post("/verify-otp", otpLimiter, async (req, res) => {
   const { identifier, email, phone, otp } = req.body;
   const targetId = (identifier || email || phone || "").trim();
   const cleanOtp = typeof otp === "string" || typeof otp === "number" ? String(otp).trim() : "";
@@ -290,7 +340,7 @@ router.post("/verify-otp", async (req, res) => {
   try {
     const user = await findUserByIdentifier(targetId);
     if (!user) {
-      return res.status(404).json({ message: "Account not found" });
+      return res.status(400).json({ message: "Invalid or expired OTP. Please request a new OTP." });
     }
 
     const [rows] = await dbPromise.query(
@@ -355,7 +405,7 @@ router.post("/verify-otp", async (req, res) => {
   }
 });
 
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", authLimiter, async (req, res) => {
   const { identifier, email, phone, resetToken, newPassword } = req.body;
   const targetId = (identifier || email || phone || "").trim();
 
@@ -412,37 +462,36 @@ router.post("/reset-password", async (req, res) => {
   }
 });
 
-router.put("/interests", (req, res) => {
-  const { userId, interests } = req.body;
+router.put("/interests", requireAuth, async (req, res) => {
+  const { interests } = req.body;
+  const userId = req.auth.userId;
 
-  if (!userId || !Array.isArray(interests)) {
-    return res.status(400).json({ message: "userId and interests array are required" });
+  if (!Array.isArray(interests)) {
+    return res.status(400).json({ message: "interests array is required" });
   }
 
   const cleanedInterests = interests
     .filter((item) => typeof item === "string" && item.trim())
     .map((item) => item.trim());
 
-  const sql = `
-    UPDATE users
-    SET interests = ?
-    WHERE id = ?
-  `;
-
-  db.query(sql, [JSON.stringify(cleanedInterests), userId], (err, result) => {
-    if (err) {
-      return res.status(500).json({ message: "Database error" });
-    }
+  try {
+    const [result] = await dbPromise.query(
+      "UPDATE users SET interests = ? WHERE id = ?",
+      [JSON.stringify(cleanedInterests), userId]
+    );
 
     if (result.affectedRows === 0) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Interests updated successfully",
       interests: cleanedInterests,
     });
-  });
+  } catch (err) {
+    console.error("Update interests error:", err.message);
+    return res.status(500).json({ message: "Database error" });
+  }
 });
 
 module.exports = router;

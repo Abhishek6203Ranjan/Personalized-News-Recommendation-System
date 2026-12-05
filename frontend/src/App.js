@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
+import { API_BASE, getAuthHeaders } from "./config";
 import NewsCard from "./components/NewsCard";
 import LoginModal from "./components/LoginModal";
 import SignUpModal from "./components/SignUpModal";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
-import InterestSelection from "./InteresetSelection";
+import InterestSelection from "./InterestSelection";
 
-const API_BASE = "http://localhost:5000";
 const DEFAULT_HOME_SECTIONS = ["India", "Technology", "AI", "Sports"];
 const NAV_CATEGORIES = [
     "Home",
@@ -53,23 +53,34 @@ function getInitialInterests(user) {
     }
 }
 
-function App() {
-    const [loggedInUser, setLoggedInUser] = useState(() => {
-        try {
-            const savedUser = localStorage.getItem("loggedInUser");
-            return savedUser ? JSON.parse(savedUser) : null;
-        } catch {
-            return null;
+function loadStoredAuth() {
+    try {
+        const savedUser = localStorage.getItem("loggedInUser");
+        const savedToken = localStorage.getItem("authToken");
+        if (!savedUser || !savedToken) {
+            localStorage.removeItem("loggedInUser");
+            localStorage.removeItem("authToken");
+            return { user: null, token: "" };
         }
-    });
+        return { user: JSON.parse(savedUser), token: savedToken };
+    } catch {
+        return { user: null, token: "" };
+    }
+}
+
+function App() {
+    const initialAuthRef = useRef(loadStoredAuth());
+    const [loggedInUser, setLoggedInUser] = useState(initialAuthRef.current.user);
+    const [authToken, setAuthToken] = useState(initialAuthRef.current.token);
 
     const [userInterests, setUserInterests] = useState(() =>
-        getInitialInterests(loggedInUser)
+        getInitialInterests(initialAuthRef.current.user)
     );
     const [selectedCategory, setSelectedCategory] = useState("Home");
     const [searchQuery, setSearchQuery] = useState("");
     const [submittedQuery, setSubmittedQuery] = useState("");
     const [selectedNews, setSelectedNews] = useState(null);
+    const [detailImgFailed, setDetailImgFailed] = useState(false);
     const [articleDetails, setArticleDetails] = useState(null);
     const [detailsLoading, setDetailsLoading] = useState(false);
     const [showFullParagraph, setShowFullParagraph] = useState(false);
@@ -92,64 +103,104 @@ function App() {
     const [searchLoading, setSearchLoading] = useState(false);
     const [searchError, setSearchError] = useState("");
 
+    const newsByCategoryRef = useRef({});
     const inFlightRef = useRef(new Set());
     const dwellSentRef = useRef(new Set());
+    const pendingRecRefreshRef = useRef(false);
+
+    useEffect(() => {
+        newsByCategoryRef.current = newsByCategory;
+    }, [newsByCategory]);
 
     const homeSections =
         userInterests.length > 0 ? userInterests : DEFAULT_HOME_SECTIONS;
 
-    const loadRecommendations = useCallback(async (userId) => {
-        if (!userId) {
-            setRecommendedNews([]);
-            setProfileSummary(null);
-            return;
-        }
-
-        setRecLoading(true);
+    const handleLogout = useCallback(() => {
+        localStorage.removeItem("loggedInUser");
+        localStorage.removeItem("authToken");
+        dwellSentRef.current.clear();
+        pendingRecRefreshRef.current = false;
+        setLoggedInUser(null);
+        setAuthToken("");
+        setRecommendedNews([]);
+        setProfileSummary(null);
         setRecError("");
-        try {
-            const response = await fetch(
-                `${API_BASE}/api/recommendations?userId=${encodeURIComponent(userId)}&limit=18`
-            );
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.message || "Unable to load recommendations");
-            }
-            setRecommendedNews(formatArticles(data.articles, "For You"));
-            setProfileSummary(data.profileSummary || null);
-        } catch (err) {
-            setRecError(err.message || "Unable to load personalized feed");
-        } finally {
-            setRecLoading(false);
-        }
+        setSelectedNews(null);
+        setArticleDetails(null);
+        setSearchResults([]);
+        setUserInterests(getInitialInterests(null));
     }, []);
+
+    const loadRecommendations = useCallback(
+        async (tokenToUse) => {
+            if (!tokenToUse) {
+                setRecommendedNews([]);
+                setProfileSummary(null);
+                return;
+            }
+
+            setRecLoading(true);
+            setRecError("");
+            try {
+                const response = await fetch(
+                    `${API_BASE}/api/recommendations?limit=18`,
+                    {
+                        headers: getAuthHeaders(tokenToUse)
+                    }
+                );
+                const data = await response.json();
+                if (response.status === 401) {
+                    handleLogout();
+                    return;
+                }
+                if (!response.ok) {
+                    throw new Error(data.message || "Unable to load recommendations");
+                }
+                setRecommendedNews(formatArticles(data.articles, "For You"));
+                setProfileSummary(data.profileSummary || null);
+            } catch (err) {
+                setRecError(err.message || "Unable to load personalized feed");
+            } finally {
+                setRecLoading(false);
+            }
+        },
+        [handleLogout]
+    );
 
     const trackUserEvent = useCallback(
         async (eventPayload, refreshAfter = true) => {
-            if (!loggedInUser?.id) return;
+            if (!loggedInUser?.id || !authToken) return;
 
             try {
-                await fetch(`${API_BASE}/api/recommendations/track`, {
+                const response = await fetch(`${API_BASE}/api/recommendations/track`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        userId: loggedInUser.id,
-                        ...eventPayload
-                    })
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...getAuthHeaders(authToken)
+                    },
+                    body: JSON.stringify(eventPayload)
                 });
+                if (response.status === 401) {
+                    handleLogout();
+                    return;
+                }
                 if (refreshAfter) {
-                    loadRecommendations(loggedInUser.id);
+                    loadRecommendations(authToken);
+                } else {
+                    pendingRecRefreshRef.current = true;
                 }
             } catch (err) {
                 console.error("Tracking error:", err);
             }
         },
-        [loggedInUser, loadRecommendations]
+        [loggedInUser, authToken, loadRecommendations, handleLogout]
     );
 
-    const loadCategoryNews = async (categoryName) => {
+    const loadCategoryNews = useCallback(async (categoryName, forceRetry = false) => {
         const key = getCategoryKey(categoryName);
-        if (newsByCategory[key] || inFlightRef.current.has(key)) return;
+        if ((!forceRetry && newsByCategoryRef.current[key]) || inFlightRef.current.has(key)) {
+            return;
+        }
 
         inFlightRef.current.add(key);
         setLoadingByCategory((prev) => ({ ...prev, [key]: true }));
@@ -178,16 +229,16 @@ function App() {
             inFlightRef.current.delete(key);
             setLoadingByCategory((prev) => ({ ...prev, [key]: false }));
         }
-    };
+    }, []);
 
     useEffect(() => {
-        if (loggedInUser?.id) {
-            loadRecommendations(loggedInUser.id);
+        if (loggedInUser?.id && authToken) {
+            loadRecommendations(authToken);
         } else {
             setRecommendedNews([]);
             setProfileSummary(null);
         }
-    }, [loggedInUser, loadRecommendations]);
+    }, [loggedInUser, authToken, loadRecommendations]);
 
     useEffect(() => {
         if (selectedCategory === "Search") return;
@@ -201,12 +252,11 @@ function App() {
         }
 
         loadCategoryNews(selectedCategory);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedCategory, userInterests]);
+    }, [selectedCategory, homeSections, loadCategoryNews]);
 
     // Track meaningful reading dwell time (6+ seconds on detail view) for logged-in users
     useEffect(() => {
-        if (!loggedInUser?.id || !selectedNews?.url) return;
+        if (!loggedInUser?.id || !authToken || !selectedNews?.url) return;
         if (dwellSentRef.current.has(selectedNews.url)) return;
 
         const timer = setTimeout(() => {
@@ -216,31 +266,34 @@ function App() {
                     eventType: "dwell",
                     category: selectedNews.category,
                     articleTitle: selectedNews.title,
+                    articleDescription: selectedNews.description,
                     articleUrl: selectedNews.url,
                     sourceName: selectedNews.source
                 },
-                true
+                false
             );
         }, 6000);
 
         return () => clearTimeout(timer);
-    }, [selectedNews, loggedInUser, trackUserEvent]);
+    }, [selectedNews, loggedInUser, authToken, trackUserEvent]);
 
     const handleArticleClick = async (article) => {
         setSelectedNews(article);
+        setDetailImgFailed(false);
         setArticleDetails(null);
         setShowFullParagraph(false);
 
-        if (loggedInUser?.id) {
+        if (loggedInUser?.id && authToken) {
             trackUserEvent(
                 {
                     eventType: "click",
                     category: article.category,
                     articleTitle: article.title,
+                    articleDescription: article.description,
                     articleUrl: article.url,
                     sourceName: article.source
                 },
-                true
+                false
             );
         }
 
@@ -266,25 +319,38 @@ function App() {
         }
     };
 
+    const handleBackFromArticle = () => {
+        setSelectedNews(null);
+        setDetailImgFailed(false);
+        setArticleDetails(null);
+        setShowFullParagraph(false);
+        if (pendingRecRefreshRef.current && authToken) {
+            pendingRecRefreshRef.current = false;
+            loadRecommendations(authToken);
+        }
+    };
+
     const handleReadMoreClick = (article) => {
-        if (loggedInUser?.id) {
+        if (loggedInUser?.id && authToken) {
             trackUserEvent(
                 {
                     eventType: "read_more",
                     category: article.category,
                     articleTitle: article.title,
+                    articleDescription: article.description,
                     articleUrl: article.url,
                     sourceName: article.source
                 },
-                true
+                false
             );
         }
     };
 
     const handleCategorySelect = (category) => {
         setSelectedNews(null);
+        setDetailImgFailed(false);
         setSelectedCategory(category);
-        if (loggedInUser?.id && category !== "Home" && category !== "Search") {
+        if (loggedInUser?.id && authToken && category !== "Home" && category !== "Search") {
             trackUserEvent(
                 {
                     eventType: "category_view",
@@ -293,12 +359,17 @@ function App() {
                 false
             );
         }
+        if (category === "Home" && pendingRecRefreshRef.current && authToken) {
+            pendingRecRefreshRef.current = false;
+            loadRecommendations(authToken);
+        }
     };
 
     const handleSearch = async (e) => {
         e.preventDefault();
         const trimmed = searchQuery.trim();
         setSelectedNews(null);
+        setDetailImgFailed(false);
         setSelectedCategory("Search");
         setSubmittedQuery(trimmed);
 
@@ -308,7 +379,7 @@ function App() {
             return;
         }
 
-        if (loggedInUser?.id) {
+        if (loggedInUser?.id && authToken) {
             trackUserEvent(
                 {
                     eventType: "search",
@@ -342,21 +413,25 @@ function App() {
         setUserInterests(selected);
         setShowInterests(false);
 
-        if (loggedInUser) {
+        if (loggedInUser && authToken) {
             const updatedUser = { ...loggedInUser, interests: selected };
             setLoggedInUser(updatedUser);
             localStorage.setItem("loggedInUser", JSON.stringify(updatedUser));
 
             try {
-                await fetch(`${API_BASE}/api/auth/interests`, {
+                const response = await fetch(`${API_BASE}/api/auth/interests`, {
                     method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        userId: loggedInUser.id,
-                        interests: selected
-                    })
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...getAuthHeaders(authToken)
+                    },
+                    body: JSON.stringify({ interests: selected })
                 });
-                loadRecommendations(loggedInUser.id);
+                if (response.status === 401) {
+                    handleLogout();
+                    return;
+                }
+                loadRecommendations(authToken);
             } catch (err) {
                 console.error("Failed to persist interests:", err);
             }
@@ -365,7 +440,10 @@ function App() {
         }
     };
 
-    const handleLoginSuccess = (user) => {
+    const handleLoginSuccess = (user, token) => {
+        dwellSentRef.current.clear();
+        pendingRecRefreshRef.current = false;
+        setAuthToken(token);
         setLoggedInUser(user);
         setShowLogin(false);
         const savedInterests = Array.isArray(user.interests) ? user.interests : [];
@@ -374,14 +452,6 @@ function App() {
         } else {
             setShowInterests(true);
         }
-    };
-
-    const handleLogout = () => {
-        localStorage.removeItem("loggedInUser");
-        setLoggedInUser(null);
-        setRecommendedNews([]);
-        setProfileSummary(null);
-        setUserInterests(getInitialInterests(null));
     };
 
     const renderCategoryGrid = (categoryName, limit = null) => {
@@ -395,7 +465,18 @@ function App() {
             return <p>Loading news...</p>;
         }
         if (errorMsg) {
-            return <p>{errorMsg}</p>;
+            return (
+                <div className="category-error">
+                    <p>{errorMsg}</p>
+                    <button
+                        type="button"
+                        className="interests-btn"
+                        onClick={() => loadCategoryNews(categoryName, true)}
+                    >
+                        Retry
+                    </button>
+                </div>
+            );
         }
         if (visibleArticles.length === 0) {
             return <p>No news available.</p>;
@@ -409,6 +490,8 @@ function App() {
             />
         ));
     };
+
+    const detailImageUrl = selectedNews?.image || articleDetails?.image;
 
     return (
         <div className="app">
@@ -445,11 +528,16 @@ function App() {
                     </button>
 
                     {loggedInUser ? (
-                        <button className="login-btn" onClick={handleLogout}>
+                        <button
+                            type="button"
+                            className="login-btn"
+                            onClick={handleLogout}
+                        >
                             Logout
                         </button>
                     ) : (
                         <button
+                            type="button"
                             className="login-btn"
                             onClick={() => setShowLogin(true)}
                         >
@@ -462,6 +550,7 @@ function App() {
             <nav className="category-nav">
                 {NAV_CATEGORIES.map((category) => (
                     <button
+                        type="button"
                         key={category}
                         className={selectedCategory === category ? "active-category" : ""}
                         onClick={() => handleCategorySelect(category)}
@@ -475,12 +564,9 @@ function App() {
                 {selectedNews ? (
                     <section className="news-detail">
                         <button
+                            type="button"
                             className="back-btn"
-                            onClick={() => {
-                                setSelectedNews(null);
-                                setArticleDetails(null);
-                                setShowFullParagraph(false);
-                            }}
+                            onClick={handleBackFromArticle}
                         >
                             ← Back to News
                         </button>
@@ -502,14 +588,13 @@ function App() {
                                 Source: {selectedNews.source}
                             </div>
 
-                            {(selectedNews.image || articleDetails?.image) && (
+                            {detailImageUrl && !detailImgFailed && (
                                 <img
+                                    key={detailImageUrl}
                                     className="news-detail-image"
-                                    src={selectedNews.image || articleDetails?.image}
+                                    src={detailImageUrl}
                                     alt={selectedNews.title}
-                                    onError={(e) => {
-                                        e.currentTarget.style.display = "none";
-                                    }}
+                                    onError={() => setDetailImgFailed(true)}
                                 />
                             )}
 
@@ -621,7 +706,7 @@ function App() {
                                     <button
                                         type="button"
                                         className="interests-btn"
-                                        onClick={() => loadRecommendations(loggedInUser.id)}
+                                        onClick={() => loadRecommendations(authToken)}
                                         disabled={recLoading}
                                     >
                                         {recLoading ? "Updating..." : "Refresh Feed"}
@@ -657,7 +742,16 @@ function App() {
                                     {recLoading && recommendedNews.length === 0 ? (
                                         <p>Personalizing your news feed...</p>
                                     ) : recError ? (
-                                        <p>{recError}</p>
+                                        <div className="category-error">
+                                            <p>{recError}</p>
+                                            <button
+                                                type="button"
+                                                className="interests-btn"
+                                                onClick={() => loadRecommendations(authToken)}
+                                            >
+                                                Retry
+                                            </button>
+                                        </div>
                                     ) : recommendedNews.length > 0 ? (
                                         recommendedNews.map((article, index) => (
                                             <NewsCard

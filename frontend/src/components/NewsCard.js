@@ -1,16 +1,33 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 function NewsCard({ news, onClick }) {
     const imageUrl = news.image || news.urlToImage;
     const [imgFailed, setImgFailed] = useState(false);
+
+    useEffect(() => {
+        setImgFailed(false);
+    }, [imageUrl]);
 
     const sourceName =
         typeof news.source === "object"
             ? news.source?.name || "Newsly"
             : news.source || "Newsly";
 
+    const handleKeyDown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onClick(news);
+        }
+    };
+
     return (
-        <article className="news-card" onClick={() => onClick(news)}>
+        <article
+            className="news-card"
+            role="button"
+            tabIndex={0}
+            onClick={() => onClick(news)}
+            onKeyDown={handleKeyDown}
+        >
             <div className="news-image-wrap">
                 {imageUrl && !imgFailed ? (
                     <img

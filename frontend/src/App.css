@@ -136,6 +136,11 @@ body {
     box-shadow: 0 12px 24px rgba(15, 23, 42, 0.11);
 }
 
+.news-card:focus-visible {
+    outline: 2px solid #e63946;
+    outline-offset: 2px;
+}
+
 .news-image-wrap {
     position: relative;
     width: 100%;
@@ -821,4 +826,15 @@ body {
         flex-direction: column;
         align-items: stretch;
     }
+}
+
+.category-error {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.category-error p {
+    margin: 0;
 }

@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../config/db");
+const { requireAuth } = require("../middleware/auth");
 const {
   recordInteraction,
   getPersonalizedRecommendations,
@@ -8,6 +9,8 @@ const {
 
 const router = express.Router();
 const dbPromise = db.promise();
+
+router.use(requireAuth);
 
 async function getAuthenticatedUser(rawUserId) {
   const userId = Number(rawUserId);
@@ -24,16 +27,16 @@ async function getAuthenticatedUser(rawUserId) {
 router.post("/track", async (req, res) => {
   try {
     const {
-      userId,
       eventType,
       category,
       queryText,
       articleTitle,
+      articleDescription,
       articleUrl,
       sourceName,
     } = req.body;
 
-    const user = await getAuthenticatedUser(userId);
+    const user = await getAuthenticatedUser(req.auth.userId);
     if (!user) {
       return res.status(401).json({ message: "Login required for personalized tracking" });
     }
@@ -44,6 +47,7 @@ router.post("/track", async (req, res) => {
       category,
       queryText,
       articleTitle,
+      articleDescription,
       articleUrl,
       sourceName,
     });
@@ -57,7 +61,7 @@ router.post("/track", async (req, res) => {
 
 router.get("/profile", async (req, res) => {
   try {
-    const user = await getAuthenticatedUser(req.query.userId);
+    const user = await getAuthenticatedUser(req.auth.userId);
     if (!user) {
       return res.status(401).json({ message: "Login required to view interest profile" });
     }
@@ -72,7 +76,7 @@ router.get("/profile", async (req, res) => {
 
 router.get("/", async (req, res) => {
   try {
-    const user = await getAuthenticatedUser(req.query.userId);
+    const user = await getAuthenticatedUser(req.auth.userId);
     if (!user) {
       return res.status(401).json({ message: "Login required for personalized recommendations" });
     }

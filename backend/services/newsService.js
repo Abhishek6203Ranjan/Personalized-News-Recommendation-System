@@ -1,5 +1,9 @@
+const dns = require("dns").promises;
+const net = require("net");
+
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CACHE_ENTRIES = 300;
 const FETCH_TIMEOUT_MS = 7000;
 const MAX_ARTICLES = 20;
 
@@ -193,16 +197,38 @@ function truncateText(text, maxLength = 260) {
   return `${(lastSpace > 120 ? sliced.slice(0, lastSpace) : sliced).trim()}...`;
 }
 
+function extractAtomLink(block) {
+  const linkTags = block.matchAll(/<link\b([^>]*)(?:\/>|>([\s\S]*?)<\/link>)/gi);
+  let fallbackHref = "";
+  for (const match of linkTags) {
+    const attrs = match[1] || "";
+    const inner = (match[2] || "").trim();
+    if (inner && !attrs.includes("href=")) {
+      return inner;
+    }
+    const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
+    if (hrefMatch && hrefMatch[1]) {
+      const relMatch = attrs.match(/\brel=["']([^"']+)["']/i);
+      const rel = relMatch ? relMatch[1].toLowerCase() : "alternate";
+      if (rel === "alternate") return hrefMatch[1].trim();
+      if (!fallbackHref && rel !== "self") fallbackHref = hrefMatch[1].trim();
+    }
+  }
+  return fallbackHref;
+}
+
 function parseRssItems(xml, feedConfig) {
   const items = [];
-  const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const rssMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const entryMatches = rssMatches.length === 0 ? xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || [] : [];
+  const itemMatches = rssMatches.length > 0 ? rssMatches : entryMatches;
 
   for (const block of itemMatches) {
     const rawTitle = extractTagValue(block, "title");
     let title = stripHtml(rawTitle);
     if (!title) continue;
 
-    const rawLink = extractTagValue(block, "link");
+    const rawLink = extractTagValue(block, "link") || extractAtomLink(block);
     const url = normalizeLink(rawLink, feedConfig.type);
     if (!url) continue;
 
@@ -218,7 +244,10 @@ function parseRssItems(xml, feedConfig) {
       }
     }
 
-    const rawDesc = extractTagValue(block, "description");
+    const rawDesc =
+      extractTagValue(block, "description") ||
+      extractTagValue(block, "summary") ||
+      extractTagValue(block, "content");
     const mediaDesc = extractTagValue(block, "media:description");
     const contentEncoded = extractTagValue(block, "content:encoded");
 
@@ -330,6 +359,23 @@ function deduplicateAndRank(articles, maxCount = MAX_ARTICLES, maxPerSource = 7,
   return result;
 }
 
+function setCacheEntry(cacheKey, data, ttlMs) {
+  const now = Date.now();
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    for (const [key, entry] of cache.entries()) {
+      if (now >= entry.expiresAt) {
+        cache.delete(key);
+      }
+    }
+  }
+  while (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(cacheKey, { data, expiresAt: now + ttlMs });
+}
+
 async function getWithCache(cacheKey, ttlMs, loader) {
   const cached = cache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
@@ -347,7 +393,7 @@ async function getWithCache(cacheKey, ttlMs, loader) {
         ? data.length > 0
         : Boolean(data && typeof data === "object");
       if (shouldCache) {
-        cache.set(cacheKey, { data, expiresAt: Date.now() + ttlMs });
+        setCacheEntry(cacheKey, data, ttlMs);
       }
       return data;
     } finally {
@@ -445,26 +491,105 @@ const ARTICLE_CACHE_TTL_MS = 30 * 60 * 1000;
 const BOILERPLATE_RX =
   /cookie|subscribe|subscription|sign in|log in|copyright|all rights reserved|advertisement|newsletter|follow us|download app|terms of service|privacy policy|read also|view from india/i;
 
-function isSafePublicUrl(rawUrl) {
+function isPrivateOrReservedIp(ip) {
+  if (!ip) return true;
+  const normalized = ip.toLowerCase();
+  if (normalized.startsWith("::ffff:")) {
+    return isPrivateOrReservedIp(normalized.slice(7));
+  }
+
+  const version = net.isIP(normalized);
+  if (version === 4) {
+    const parts = normalized.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10.0.0.0/8
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 192 && b === 0 && parts[2] === 2) return true; // TEST-NET-1
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+
+  if (version === 6) {
+    if (normalized === "::" || normalized === "::1") return true;
+    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // Unique local
+    if (/^fe[89ab]/.test(normalized)) return true; // Link-local fe80::/10
+    if (normalized.startsWith("ff")) return true; // Multicast
+    return false;
+  }
+
+  return true;
+}
+
+function isSafePublicUrlSyntax(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-    ) {
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
       return false;
+    }
+    if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) {
+      return false;
+    }
+    if (net.isIP(host)) {
+      return !isPrivateOrReservedIp(host);
     }
     return true;
   } catch {
     return false;
   }
+}
+
+async function validatePublicUrl(rawUrl) {
+  if (!isSafePublicUrlSyntax(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^\[|\]$/g, "");
+    if (net.isIP(host)) {
+      return !isPrivateOrReservedIp(host);
+    }
+    const records = await dns.lookup(host, { all: true });
+    if (!Array.isArray(records) || records.length === 0) return false;
+    return records.every((rec) => !isPrivateOrReservedIp(rec.address));
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPublicHtml(startUrl, maxRedirects = 3) {
+  let currentUrl = startUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const safe = await validatePublicUrl(currentUrl);
+    if (!safe) return null;
+
+    const response = await fetch(currentUrl, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "text/html,application/xhtml+xml",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return null;
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return response;
+  }
+  return null;
 }
 
 function cleanArticleText(raw = "") {
@@ -549,11 +674,19 @@ function extractFromHtml(html) {
   const ogDesc = extractMetaContent(html, "property", "og:description");
   const metaDesc = extractMetaContent(html, "name", "description");
 
-  // Prefer <article> or <main> scope if available for <p> extraction
+  // Strip non-content tags before extracting paragraph text
+  const sanitizedHtml = html
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<(nav|footer|aside)\b[\s\S]*?<\/\1>/gi, " ");
+
+  // Prefer <article> or <main> scope if available (greedy match handles nested tags)
   const articleScopeMatch =
-    html.match(/<article\b[\s\S]*?<\/article>/i) ||
-    html.match(/<main\b[\s\S]*?<\/main>/i);
-  const scopeHtml = articleScopeMatch ? articleScopeMatch[0] : html;
+    sanitizedHtml.match(/<article\b[\s\S]*<\/article>/i) ||
+    sanitizedHtml.match(/<main\b[\s\S]*<\/main>/i);
+  const scopeHtml = articleScopeMatch ? articleScopeMatch[0] : sanitizedHtml;
 
   const pTags = [...scopeHtml.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
     .map((m) => cleanArticleText(m[1]))
@@ -576,21 +709,14 @@ function extractFromHtml(html) {
 }
 
 async function fetchArticleDetails({ url, title = "", description = "", source = "" }) {
-  if (!url || !isSafePublicUrl(url)) {
+  if (!url || !isSafePublicUrlSyntax(url)) {
     return buildFallbackDetails(title, description, source);
   }
 
   return getWithCache(`article:${url}`, ARTICLE_CACHE_TTL_MS, async () => {
     try {
-      const response = await fetch(url, {
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "text/html,application/xhtml+xml",
-        },
-        signal: AbortSignal.timeout(6000),
-      });
-
-      if (!response.ok) {
+      const response = await fetchPublicHtml(url);
+      if (!response || !response.ok) {
         return buildFallbackDetails(title, description, source);
       }
 
@@ -664,4 +790,9 @@ module.exports = {
   fetchCategoryNews,
   searchNews,
   fetchArticleDetails,
+  // Exported for unit testing
+  isPrivateOrReservedIp,
+  isSafePublicUrlSyntax,
+  parseRssItems,
+  extractFromHtml,
 };

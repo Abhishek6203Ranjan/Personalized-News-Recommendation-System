@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { API_BASE } from "../config";
 
 function ForgotPasswordModal({ onClose }) {
     const [step, setStep] = useState("request"); // "request" | "verify" | "reset" | "done"
@@ -13,6 +14,14 @@ function ForgotPasswordModal({ onClose }) {
     const [message, setMessage] = useState("");
     const [isSuccess, setIsSuccess] = useState(false);
     const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
 
     const activeIdentifier =
         recoveryMode === "email" ? email.trim() : phone.trim();
@@ -43,7 +52,7 @@ function ForgotPasswordModal({ onClose }) {
         setLoading(true);
         try {
             const response = await fetch(
-                "http://localhost:5000/api/auth/forgot-password",
+                `${API_BASE}/api/auth/forgot-password`,
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -83,7 +92,7 @@ function ForgotPasswordModal({ onClose }) {
         setLoading(true);
         try {
             const response = await fetch(
-                "http://localhost:5000/api/auth/verify-otp",
+                `${API_BASE}/api/auth/verify-otp`,
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -134,7 +143,7 @@ function ForgotPasswordModal({ onClose }) {
         setLoading(true);
         try {
             const response = await fetch(
-                "http://localhost:5000/api/auth/reset-password",
+                `${API_BASE}/api/auth/reset-password`,
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -163,13 +172,28 @@ function ForgotPasswordModal({ onClose }) {
     };
 
     return (
-        <div className="login-overlay">
-            <div className="login-modal">
-                <button className="close-btn" onClick={onClose}>
+        <div
+            className="login-overlay"
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+            }}
+        >
+            <div
+                className="login-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="forgot-modal-title"
+            >
+                <button
+                    type="button"
+                    className="close-btn"
+                    aria-label="Close"
+                    onClick={onClose}
+                >
                     ×
                 </button>
 
-                <h2>Forgot Password?</h2>
+                <h2 id="forgot-modal-title">Forgot Password?</h2>
 
                 <p className="login-subtitle">
                     {step === "request" &&
@@ -309,7 +333,7 @@ function ForgotPasswordModal({ onClose }) {
                     </p>
                 )}
 
-                <button className="maybe-later" onClick={onClose}>
+                <button type="button" className="maybe-later" onClick={onClose}>
                     Back to Login
                 </button>
             </div>

@@ -75,8 +75,18 @@ async function getTransporter() {
   }
 }
 
+function escapeHtml(text = "") {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 async function sendOtpEmail({ to, name, otp }) {
   const { transporter, mode } = await getTransporter();
+  const safeHtmlName = escapeHtml(name || "User");
 
   const subject = "Newsly - Password Reset OTP";
   const text = [
@@ -91,7 +101,7 @@ async function sendOtpEmail({ to, name, otp }) {
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border: 1px solid #eee; border-radius: 8px;">
       <h2 style="color: #e63946; margin-top: 0;">Newsly Password Reset</h2>
-      <p>Hi ${name || "User"},</p>
+      <p>Hi ${safeHtmlName},</p>
       <p>Use the following OTP to verify your identity and reset your password:</p>
       <div style="font-size: 28px; font-weight: bold; letter-spacing: 6px; text-align: center; background: #f8f9fa; padding: 14px; border-radius: 6px; margin: 18px 0; color: #222;">
         ${otp}

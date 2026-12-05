@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { API_BASE } from "../config";
 
 function SignUpModal({ onClose, onLogin }) {
     const [signupMode, setSignupMode] = useState("email"); // "email" | "phone"
@@ -10,6 +11,14 @@ function SignUpModal({ onClose, onLogin }) {
     const [message, setMessage] = useState("");
     const [isSuccess, setIsSuccess] = useState(false);
     const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
 
     const handleModeChange = (mode) => {
         setSignupMode(mode);
@@ -69,7 +78,7 @@ function SignUpModal({ onClose, onLogin }) {
                           password
                       };
 
-            const response = await fetch("http://localhost:5000/api/auth/signup", {
+            const response = await fetch(`${API_BASE}/api/auth/signup`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
@@ -93,13 +102,28 @@ function SignUpModal({ onClose, onLogin }) {
     };
 
     return (
-        <div className="login-overlay">
-            <div className="login-modal">
-                <button className="close-btn" onClick={onClose}>
+        <div
+            className="login-overlay"
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+            }}
+        >
+            <div
+                className="login-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="signup-modal-title"
+            >
+                <button
+                    type="button"
+                    className="close-btn"
+                    aria-label="Close"
+                    onClick={onClose}
+                >
                     ×
                 </button>
 
-                <h2>Create Your Account</h2>
+                <h2 id="signup-modal-title">Create Your Account</h2>
 
                 <p className="login-subtitle">
                     Sign up using your email or phone number
@@ -192,7 +216,7 @@ function SignUpModal({ onClose, onLogin }) {
                     <span onClick={onLogin}>Login</span>
                 </p>
 
-                <button className="maybe-later" onClick={onClose}>
+                <button type="button" className="maybe-later" onClick={onClose}>
                     Maybe Later
                 </button>
             </div>

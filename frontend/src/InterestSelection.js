@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 const AVAILABLE_INTERESTS = [
     "India",
@@ -15,6 +15,15 @@ const AVAILABLE_INTERESTS = [
 function InterestSelection({ initialInterests = [], onContinue, onClose }) {
     const [selected, setSelected] = useState(initialInterests);
     const [message, setMessage] = useState("");
+
+    useEffect(() => {
+        if (!onClose) return undefined;
+        const onKeyDown = (e) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
 
     const toggleInterest = (interest) => {
         setMessage("");
@@ -34,15 +43,30 @@ function InterestSelection({ initialInterests = [], onContinue, onClose }) {
     };
 
     return (
-        <div className="login-overlay">
-            <div className="login-modal interest-modal">
+        <div
+            className="login-overlay"
+            onClick={(e) => {
+                if (onClose && e.target === e.currentTarget) onClose();
+            }}
+        >
+            <div
+                className="login-modal interest-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="interest-modal-title"
+            >
                 {onClose && (
-                    <button className="close-btn" onClick={onClose}>
+                    <button
+                        type="button"
+                        className="close-btn"
+                        aria-label="Close"
+                        onClick={onClose}
+                    >
                         ×
                     </button>
                 )}
 
-                <h2>Select Your Interests</h2>
+                <h2 id="interest-modal-title">Select Your Interests</h2>
 
                 <p className="login-subtitle">
                     Choose topics you want to see more of
@@ -55,6 +79,7 @@ function InterestSelection({ initialInterests = [], onContinue, onClose }) {
                             <button
                                 key={interest}
                                 type="button"
+                                aria-pressed={isSelected}
                                 className={`interest-option ${isSelected ? "selected" : ""}`}
                                 onClick={() => toggleInterest(interest)}
                             >

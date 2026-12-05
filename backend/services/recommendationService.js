@@ -122,12 +122,56 @@ function normalizeCategoryKey(rawCategory) {
   return null;
 }
 
+async function isDuplicateRecentInteraction({
+  userId,
+  eventType,
+  resolvedCategory,
+  cleanQuery,
+  cleanUrl,
+}) {
+  if ((eventType === "click" || eventType === "read_more" || eventType === "dwell") && cleanUrl) {
+    const [rows] = await dbPromise.query(
+      `SELECT id FROM user_interactions
+       WHERE user_id = ? AND event_type = ? AND article_url = ?
+         AND created_at >= DATE_SUB(NOW(), INTERVAL 30 MINUTE)
+       LIMIT 1`,
+      [userId, eventType, cleanUrl]
+    );
+    return rows.length > 0;
+  }
+
+  if (eventType === "category_view" && resolvedCategory) {
+    const [rows] = await dbPromise.query(
+      `SELECT id FROM user_interactions
+       WHERE user_id = ? AND event_type = 'category_view' AND category = ?
+         AND created_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)
+       LIMIT 1`,
+      [userId, resolvedCategory]
+    );
+    return rows.length > 0;
+  }
+
+  if (eventType === "search" && cleanQuery) {
+    const [rows] = await dbPromise.query(
+      `SELECT id FROM user_interactions
+       WHERE user_id = ? AND event_type = 'search' AND LOWER(query_text) = LOWER(?)
+         AND created_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)
+       LIMIT 1`,
+      [userId, cleanQuery]
+    );
+    return rows.length > 0;
+  }
+
+  return false;
+}
+
 async function recordInteraction({
   userId,
   eventType,
   category,
   queryText,
   articleTitle,
+  articleDescription,
   articleUrl,
   sourceName,
 }) {
@@ -138,7 +182,25 @@ async function recordInteraction({
   const weight = EVENT_WEIGHTS[eventType];
   let resolvedCategory = normalizeCategoryKey(category);
   if (!resolvedCategory) {
-    resolvedCategory = inferCategoryFromText(`${queryText || ""} ${articleTitle || ""}`);
+    resolvedCategory = inferCategoryFromText(
+      `${queryText || ""} ${articleTitle || ""} ${articleDescription || ""}`
+    );
+  }
+
+  const cleanQuery = queryText ? String(queryText).trim().slice(0, 255) : null;
+  const cleanTitle = articleTitle ? String(articleTitle).trim().slice(0, 500) : null;
+  const cleanUrl = articleUrl ? String(articleUrl).trim().slice(0, 700) : null;
+  const cleanSource = sourceName ? String(sourceName).trim().slice(0, 120) : null;
+
+  const isDuplicate = await isDuplicateRecentInteraction({
+    userId,
+    eventType,
+    resolvedCategory,
+    cleanQuery,
+    cleanUrl,
+  });
+  if (isDuplicate) {
+    return { skippedDuplicate: true };
   }
 
   await dbPromise.query(
@@ -149,13 +211,15 @@ async function recordInteraction({
       userId,
       eventType,
       resolvedCategory,
-      queryText ? String(queryText).trim().slice(0, 255) : null,
-      articleTitle ? String(articleTitle).trim().slice(0, 500) : null,
-      articleUrl ? String(articleUrl).trim().slice(0, 700) : null,
-      sourceName ? String(sourceName).trim().slice(0, 120) : null,
+      cleanQuery,
+      cleanTitle,
+      cleanUrl,
+      cleanSource,
       weight,
     ]
   );
+
+  return { skippedDuplicate: false };
 }
 
 async function buildUserProfile(user) {
@@ -416,14 +480,15 @@ async function getPersonalizedRecommendations(user, limit = 20) {
 
     const kwNorm = Math.min(1, kwWeightSum / (maxKwScore * 1.8));
     const srcNorm = (profile.sourceScores.get(article.source?.name) || 0) / maxSrcScore;
-    const searchBonus = article.fromSearchQuery ? 0.35 : 0;
-    const imageBonus = article.urlToImage ? 0.08 : 0;
+    const searchBonus = article.fromSearchQuery ? 0.1 : 0;
+    const imageBonus = article.urlToImage ? 0.04 : 0;
 
     const ageHours = Math.max(0, (Date.now() - new Date(article.publishedAt).getTime()) / (1000 * 3600));
-    const recencyNorm = Math.max(0, 1 - ageHours / 72) * 0.12;
+    const recencyNorm = Math.max(0, 1 - ageHours / 72) * 0.06;
 
+    // Normalized weighted score in [0, 1]
     const interestScore =
-      catNorm * 0.55 + kwNorm * 0.45 + srcNorm * 0.12 + searchBonus + imageBonus + recencyNorm;
+      catNorm * 0.4 + kwNorm * 0.3 + srcNorm * 0.1 + searchBonus + imageBonus + recencyNorm;
 
     return {
       ...article,
@@ -486,7 +551,8 @@ async function getPersonalizedRecommendations(user, limit = 20) {
     usedUrls.add(item.url);
   }
 
-  // 30% Exploration Pool: lowest-affinity / unexplored categories
+  // 30% Exploration Pool (and backfill up to safeLimit if interestPool was smaller than interestTarget)
+  const effectiveExploreTarget = Math.max(exploreTarget, safeLimit - interestPool.length);
   const sortedExploreCats = [...profile.rankedCategories]
     .sort((a, b) => a.score - b.score)
     .map((c) => c.category);
@@ -506,10 +572,10 @@ async function getPersonalizedRecommendations(user, limit = 20) {
 
   // Round-robin pick from least-explored categories first
   let round = 0;
-  while (explorePool.length < exploreTarget) {
+  while (explorePool.length < effectiveExploreTarget) {
     let pickedThisRound = false;
     for (const cat of sortedExploreCats) {
-      if (explorePool.length >= exploreTarget) break;
+      if (explorePool.length >= effectiveExploreTarget) break;
       const list = unusedByCat.get(cat) || [];
       if (round < list.length) {
         const item = list[round];
@@ -580,4 +646,8 @@ module.exports = {
   recordInteraction,
   getPersonalizedRecommendations,
   getUserInterestProfile,
+  // Exported for unit testing
+  extractKeywords,
+  inferCategoryFromText,
+  interleave70_30,
 };
